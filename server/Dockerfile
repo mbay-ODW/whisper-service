@@ -1,4 +1,6 @@
 FROM python:3.11-slim
+# Docker-Secrets: NAME_FILE=/run/secrets/... wird beim Start zu NAME geladen
+COPY --chmod=0755 env-secrets.sh /usr/local/bin/env-secrets
 
 # ffmpeg for audio conversion
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -18,4 +20,5 @@ ENV FLASK_APP=app/main.py
 
 EXPOSE 5000
 
+ENTRYPOINT ["/usr/local/bin/env-secrets"]
 CMD ["python", "-u", "app/main.py"]
