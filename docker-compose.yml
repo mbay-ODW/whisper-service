@@ -17,6 +17,10 @@ services:
       - OIDC_INTROSPECTION_URL=${OIDC_INTROSPECTION_URL:-https://authelia.bay-ram.de/api/oidc/introspection}
       - OIDC_CLIENT_ID=whisper-mcp
       - OIDC_CLIENT_SECRET=${OIDC_CLIENT_SECRET}
+      # Nur Tokens dieser Clients werden angenommen (kommagetrennt). Leer = nur
+      # OIDC_CLIENT_ID. Eine gesetzte Liste ersetzt den Standard, für die
+      # iOS-App also: whisper-mcp,whisper-ios
+      - OIDC_ALLOWED_CLIENT_IDS=${OIDC_ALLOWED_CLIENT_IDS:-}
     volumes:
       - whisper_models:/model_cache
       # Bind-Mount statt Named Volume: /mnt/.ix-apps/docker/volumes liegt im
