@@ -257,6 +257,10 @@ http:
 | **iOS / Skripte** | `Authorization: Bearer <token>` aus `.tokens.json` | Flask (`whisper-api`) |
 | **Public** | keine | Traefik (`whisper-public`) |
 
+### OIDC-Access-Tokens
+
+Ist die Introspection konfiguriert (`OIDC_INTROSPECTION_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`), nimmt `/api/*` statt eines App-Tokens auch ein Access-Token an. Es muss aktiv **und** für einen erlaubten Client ausgestellt sein; Tokens anderer Clients desselben Ausstellers und Refresh-Tokens werden mit 401 abgelehnt. Erlaubt ist standardmäßig nur `OIDC_CLIENT_ID`. `OIDC_ALLOWED_CLIENT_IDS` (kommagetrennt) **ersetzt** diesen Standard — meldet sich neben dem MCP-Server auch die iOS-App per OIDC an, müssen beide IDs darin stehen, z. B. `whisper-mcp,whisper-ios`. Ohne OIDC-Konfiguration werden nur App-Tokens angenommen.
+
 ### Was App-Tokens dürfen
 
 ✅ Upload, Transkription, Job-Listing, Cancel, Retry, Download, Modellliste lesen

@@ -17,6 +17,12 @@ from collections import OrderedDict
 from flask import Flask, request, jsonify, render_template, abort, send_file, Response, session
 from werkzeug.utils import secure_filename
 
+# Both ways of starting work: `python app/main.py` (image) and `python -m app.main`.
+if __package__:
+    from .oidc_guard import allowed_client_ids, check_introspection, looks_like_non_access_token
+else:
+    from oidc_guard import allowed_client_ids, check_introspection, looks_like_non_access_token
+
 app = Flask(__name__, template_folder="../templates")
 app.secret_key = os.environ.get("FLASK_SECRET_KEY") or secrets.token_hex(32)
 app.config["SESSION_COOKIE_SECURE"] = True
@@ -48,6 +54,12 @@ OIDC_INTROSPECTION_URL = os.environ.get("OIDC_INTROSPECTION_URL", "")
 OIDC_CLIENT_ID = os.environ.get("OIDC_CLIENT_ID", "")
 OIDC_CLIENT_SECRET = os.environ.get("OIDC_CLIENT_SECRET", "")
 OIDC_CACHE_TTL = int(os.environ.get("OIDC_CACHE_TTL", "60"))
+# Tokens are only accepted when they were issued to one of these clients.
+# Default: this server's own client. Without this check every active token of the
+# issuer, whichever client it belongs to, would be let in.
+OIDC_ALLOWED_CLIENTS = allowed_client_ids(
+    OIDC_CLIENT_ID, os.environ.get("OIDC_ALLOWED_CLIENT_IDS", "")
+)
 _oidc_cache: dict = {}
 _oidc_lock = threading.Lock()
 
@@ -112,9 +124,14 @@ def oidc_user(token: str):
     """Username behind an Authelia access token, or None.
 
     Cached for a minute: the job list polls every two seconds, and introspecting
-    every one of those against Authelia would be slow and impolite.
+    every one of those against Authelia would be slow and impolite. Only tokens
+    that passed the full check are cached, so a denial is never remembered and
+    nothing but an accepted token can be answered from the cache.
     """
     if not (OIDC_INTROSPECTION_URL and OIDC_CLIENT_ID and OIDC_CLIENT_SECRET):
+        return None
+    if looks_like_non_access_token(token):
+        print("OIDC denied: not an access token", flush=True)
         return None
     now = time.time()
     with _oidc_lock:
@@ -122,28 +139,35 @@ def oidc_user(token: str):
         if cached and cached[1] > now:
             return cached[0]
 
-    user = None
     try:
         resp = requests.post(
             OIDC_INTROSPECTION_URL,
-            data={"token": token},
+            data={"token": token, "token_type_hint": "access_token"},
             auth=(OIDC_CLIENT_ID, OIDC_CLIENT_SECRET),
             timeout=5,
         )
+        if resp.status_code != 200:
+            print(f"OIDC denied: introspection HTTP {resp.status_code}", flush=True)
+            return None
         data = resp.json()
-        if data.get("active"):
-            # Authelia's `sub` is an opaque uuid, while the browser is known by
-            # its username in Remote-User. Prefer the readable claims so both
-            # routes land on the same directory.
-            user = normalize_user(
-                data.get("preferred_username") or data.get("username") or data.get("sub")
-            )
-            print(f"OIDC token resolved to user {user!r}", flush=True)
+        ok, why = check_introspection(data, OIDC_ALLOWED_CLIENTS)
+        if not ok:
+            print(f"OIDC denied: {why}", flush=True)
+            return None
+        # Authelia's `sub` is an opaque uuid, while the browser is known by
+        # its username in Remote-User. Prefer the readable claims so both
+        # routes land on the same directory.
+        user = normalize_user(
+            data.get("preferred_username") or data.get("username") or data.get("sub")
+        )
     except Exception as e:
         print(f"OIDC introspection failed: {e}", flush=True)
+        return None
 
-    with _oidc_lock:
-        _oidc_cache[token] = (user, now + OIDC_CACHE_TTL)
+    if user:
+        print(f"OIDC token resolved to user {user!r}", flush=True)
+        with _oidc_lock:
+            _oidc_cache[token] = (user, now + OIDC_CACHE_TTL)
     return user
 
 
@@ -436,6 +460,8 @@ def current_user(req):
     auth_header = req.headers.get("Authorization", "")
     if auth_header.startswith("Bearer "):
         token = auth_header[7:]
+        if not token:
+            return None
         with _tokens_lock:
             tokens = _load_tokens()
         if token in tokens:
